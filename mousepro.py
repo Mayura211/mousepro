@@ -628,8 +628,12 @@ if __name__=='__main__':
         root.report_callback_exception=fail
         sides.show('audio',65)
         sides.show('screen',75)
+        class TestEndpoint:
+            def GetMasterVolumeLevelScalar(self): return 0.5
+        class TestOutput:
+            EndpointVolume=TestEndpoint()
         for kind in channels:
-            devices[kind]={str(i):dict(name=f'Test {i}',main=i==0) for i in range(5)}
+            devices[kind]={str(i):dict(name=f'Test {i}',main=i==0,device=TestOutput()) for i in range(5)}
             pins[kind]='auto'
             for i in range(5):
                 levels[kind,str(i)]=50

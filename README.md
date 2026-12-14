@@ -1,6 +1,13 @@
 # MousePro 2.0 beta
 
-Download MousePro_Setup.exe from Releases. Startup is enabled by default. Right-click the tray icon and exit before uninstalling in Windows Settings.\n
+## Windows 10/11 x64
+
+Download **MousePro_Setup.exe** from [Releases](https://github.com/Mayura211/mousepro/releases). Close any older copies first. The installer adds a Start menu shortcut and starts MousePro in the tray at sign-in by default. Uncheck the startup option during setup to opt out. No Python installation is needed.
+
+Use F10 or the Start menu to reopen settings. To remove the app, exit from the tray and uninstall MousePro in Windows Settings. Your preferences remain available if you reinstall.
+
+## Building from source
+
 Extract all files. Close older MousePro instances. Run Start.cmd with Python 3.11 or 3.12 and internet access on first launch. Build.cmd creates dist\MousePro.exe. Close MousePro before building.
 
 - Rest at the left or right edge of the primary desktop for 180 ms, then slide up or down. Corners are excluded. Use Require Ctrl to avoid accidental changes. Higher pixels per percent gives finer control.

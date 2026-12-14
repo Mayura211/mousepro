@@ -10,9 +10,9 @@ Use F10 or the Start menu to reopen settings. To remove the app, exit from the t
 
 Extract all files. Close older MousePro instances. Run Start.cmd with Python 3.11 or 3.12 and internet access on first launch. Build.cmd creates dist\MousePro.exe. Close MousePro before building.
 
-- Rest at the left or right edge of the primary desktop for 180 ms, then slide up or down. Corners are excluded. Use Require Ctrl to avoid accidental changes. Higher pixels per percent gives finer control.
+- Rest at the left or right edge of the primary desktop for 180 ms, then slide up or down. Corners are excluded. F9 toggles a silent lock. Hold Ctrl to use locked edges. Higher pixels per percent gives finer control.
 - Left controls the default Windows playback endpoint. Right controls the primary monitor. Choose a dropdown device to pin it or press Pin device to freeze the current target. Unpin returns to automatic routing. Selection affects MousePro only. It does not switch audio playback. Missing pins stay offline. Reselect after driver or port changes if needed.
-- Release sliders to apply. F9 pauses gestures, F10 restores the window. Closing hides to tray. Exit removes filters. Preferences live in %LOCALAPPDATA%\MousePro2.
+- Release sliders to apply. F9 toggles edge lock, F10 restores the window. Closing hides to tray. Exit removes filters. Preferences live in %LOCALAPPDATA%\MousePro2.
 - Enable DDC/CI on compatible monitors. Auto uses TV mode if reading fails. If hardware reports success but nothing changes, select TV manually. TV uses a click-through black layer limited to 85% opacity. 100% removes it. Filters reset on refresh, mode changes, device changes and exit. Mirrored displays cannot be dimmed independently. Exclusive fullscreen, protected video or HDR may behave differently. HDMI volume controls the Windows output only.
 
 Run python -m unittest. On Windows test two extended displays, default changes, unplug/reconnect a pinned headset, and verify mouse clicks through TV mode. Check F9, F10 and tray exit. The workflow builds on manual dispatch and publishes a prerelease when VERSION changes on main to a new beta tag. Physical hardware checks are pending.

@@ -3,7 +3,9 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 import win32api as api, win32gui as gui, win32con as wc
-import pystray
+import pystray, updates, webbrowser
+from engine import edge_enabled
+from tkinter import messagebox
 from PIL import Image, ImageDraw
 from engine import target, edge, adjust, opacity, backend
 
@@ -51,7 +53,6 @@ pending={}
 busy=set()
 generation=0
 active=None
-paused=tk.BooleanVar(value=False)
 hold=tk.BooleanVar(value=prefs.get('hold',False))
 speed=tk.IntVar(value=prefs.get('speed',5))
 mode=tk.StringVar(value='Auto')
@@ -95,23 +96,6 @@ def place(box,rect,alpha):
 
 from panels import SidePanels
 sides=SidePanels(root)
-osd=floatbox()
-caption=label(osd,'',mint,13,True)
-caption.pack(fill='both',expand=True)
-hide=None
-def toast(text):
-    global hide
-    rect=next((v['rect'] for v in devices['screen'].values() if v['main']),None)
-    if not rect:
-        return
-    x=(rect[0]+rect[2])//2
-    y=rect[3]-125
-    caption.config(text=text)
-    place(osd,(x-155,y,x+155,y+52),.94)
-    if hide:
-        root.after_cancel(hide)
-    hide=root.after(1100,osd.withdraw)
-
 def clear(key):
     if key in shades:
         shades.pop(key).destroy()
@@ -263,9 +247,36 @@ def flush():
 def toggle():
     global active
     active=None
-    paused.set(not paused.get())
-    pause.config(text='Resume edges' if paused.get() else 'Pause edges')
-    toast('Edges paused' if paused.get() else 'Edges active')
+    hold.set(not hold.get())
+    sides.hover(None,None)
+    sync_lock()
+    save()
+
+def sync_lock():
+    locked=hold.get()
+    pause.config(text='Unlock edges   F9' if locked else 'Lock edges   F9',
+                 bg=mint if locked else '#304057',fg=bg if locked else white)
+    lock_label.config(text='Locked   ·   Hold Ctrl at either edge' if locked else 'Unlocked   ·   Move along either edge')
+
+def check_updates():
+    update_btn.config(state='disabled',text='Checking…')
+    def worker():
+        try:
+            result=updates.check()
+        except Exception:
+            result=False
+        events.put(lambda:finish_check(result))
+    threading.Thread(target=worker,daemon=True).start()
+
+def finish_check(tag):
+    update_btn.config(state='normal',text='Check for updates')
+    if tag is False:
+        if messagebox.askyesno('MousePro','Could not check for updates. Open GitHub Releases?',parent=root):
+            webbrowser.open(updates.RELEASES)
+    elif tag is None:
+        messagebox.showinfo('MousePro','No newer Windows installer found.',parent=root)
+    elif messagebox.askyesno('MousePro',f'{tag} is available. Download the installer?\n\nExit MousePro before running setup.',parent=root):
+        webbrowser.open(updates.RELEASES+'/download/'+tag+'/MousePro_Setup.exe')
 
 def show():
     root.deiconify()
@@ -312,8 +323,9 @@ def tick():
         active=None
         root.after(200,tick)
         return
-    k=edge(rect,x,y,4) if rect and not paused.get() and (not hold.get() or api.GetAsyncKeyState(17)&0x8000) else None
-    if not k and sides.focus and rect and not paused.get() and (not hold.get() or api.GetAsyncKeyState(17)&0x8000):
+    allowed=edge_enabled(hold.get(),bool(api.GetAsyncKeyState(17)&0x8000))
+    k=edge(rect,x,y,4) if rect and allowed else None
+    if not k and sides.focus and rect and allowed:
         panel=sides.items[sides.focus]
         if panel.y<=y<panel.y+panel.h and 0<=x<rect[2]:
             if (sides.focus=='audio' and x<panel.shown_x+panel.w) or (sides.focus=='screen' and x>=panel.shown_x):
@@ -356,11 +368,21 @@ def monitor():
 top=tk.Frame(root,bg=bg)
 top.pack(fill='x',padx=22,pady=14)
 label(top,'MousePro',white,20,True).pack(side='left')
-label(top,'   2.0   BETA',mint,9,True).pack(side='left')
-button(top,'Refresh',scan).pack(side='right')
+label(top,'   '+updates.VERSION,mint,9,True).pack(side='left')
+update_btn=button(top,'Check for updates',check_updates)
+update_btn.config(width=17)
+update_btn.pack(side='right')
+button(top,'Refresh',scan).pack(side='right',padx=6)
+style=ttk.Style(root)
+style.theme_use('clam')
+style.configure('TCombobox',padding=5,arrowsize=14,arrowcolor=white,background='#304057',bordercolor='#304057')
+style.map('TCombobox',fieldbackground=[('readonly','#26364b')],foreground=[('readonly',white)],selectbackground=[('readonly','#26364b')],selectforeground=[('readonly',white)])
+
 for k,title,color in [('audio','01    VOLUME     /     LEFT EDGE','#91bcff'),('screen','02    BRIGHTNESS     /     RIGHT EDGE',mint)]:
     f=tk.Frame(root,bg=card,padx=16,pady=10)
     f.pack(fill='x',padx=22,pady=5)
+    f.columnconfigure(0,weight=1)
+    f.columnconfigure(1,minsize=116)
     label(f,title,color,10,True).grid(row=0,column=0,sticky='w')
     amount=label(f,'—',color,15,True)
     amount.grid(row=0,column=1)
@@ -368,38 +390,46 @@ for k,title,color in [('audio','01    VOLUME     /     LEFT EDGE','#91bcff'),('s
     combo.grid(row=1,column=0,pady=5,sticky='ew',padx=(0,10))
     combo.bind('<<ComboboxSelected>>',lambda e,k=k:select(k))
     lock=button(f,'Pin device',lambda k=k:pin(k))
+    lock.config(width=10)
     lock.grid(row=1,column=1,sticky='ew')
     bar=tk.Scale(f,from_=0,to=100,orient='horizontal',showvalue=False,bg=card,
                  fg=color,troughcolor='#384961',activebackground=color,highlightthickness=0,
                  sliderlength=17,width=14,bd=0)
+    bar.config(bg=color)
     bar.grid(row=2,column=0,columnspan=2,sticky='ew',pady=5)
     bar.bind('<ButtonRelease-1>',lambda e,k=k:setlevel(k,e.widget.get()))
     bar.bind('<KeyRelease>',lambda e,k=k:setlevel(k,e.widget.get()))
     detail=label(f,'',muted,9)
-    detail.grid(row=3,column=0,columnspan=2,sticky='w')
+    detail.config(anchor="w",width=1)
+    detail.grid(row=3,column=0,columnspan=2,sticky='ew')
     rows[k]=combo,bar,amount,lock,detail
     if k=='screen':
         label(f,'Brightness mode     •     TV uses a screen filter',muted,9).grid(row=4,column=0,sticky='w')
         method=ttk.Combobox(f,width=8,textvariable=mode,state='readonly',values=['Auto','DDC','TV'])
         method.grid(row=4,column=1,pady=3)
         method.bind('<<ComboboxSelected>>',change_mode)
-tools=tk.Frame(root,bg=bg)
-tools.pack(fill='x',padx=22,pady=7)
-tk.Checkbutton(tools,text='Require Ctrl',variable=hold,command=save,bg=bg,fg=white,
-               selectcolor=card,activebackground=bg,activeforeground=mint).pack(side='left')
-label(tools,'   Pixels per 1%  ',muted,9).pack(side='left')
-sens=ttk.Combobox(tools,width=3,values=[2,3,5,7,10],textvariable=speed,state='readonly')
+tools=tk.Frame(root,bg=card,padx=16,pady=10)
+tools.pack(fill='x',padx=22,pady=5)
+tools.columnconfigure(0,weight=1)
+lock_label=label(tools,'',white,10,True)
+lock_label.grid(row=0,column=0,sticky='w')
+pause=button(tools,'',toggle)
+pause.config(width=17)
+pause.grid(row=0,column=1,sticky='e')
+sync_lock()
+line=tk.Frame(tools,bg=card)
+line.grid(row=1,column=0,sticky='w',pady=(6,0))
+label(line,'Sensitivity   ',muted,9).pack(side='left')
+sens=ttk.Combobox(line,width=3,values=[2,3,5,7,10],textvariable=speed,state='readonly')
 sens.pack(side='left')
 sens.bind('<<ComboboxSelected>>',lambda e:save())
-pause=button(tools,'Pause edges',toggle)
-pause.pack(side='right')
-label(root,'Hold at a primary screen edge, then move up or down.   F9 pause  •  F10 open',muted,9).pack()
-tk.Label(root,textvariable=status,fg=mint,bg=bg,font=('Segoe UI',9)).pack(pady=7)
+label(line,'   pixels per 1%    ·    F10 opens settings',muted,9).pack(side='left')
+button(tools,'Clear TV filters',scan).grid(row=1,column=1,sticky='e',pady=(6,0))
+tk.Label(root,textvariable=status,fg=muted,bg=bg,font=('Segoe UI',9),width=1).pack(fill='x',padx=22,pady=6)
 bottom=tk.Frame(root,bg=bg)
 bottom.pack(fill='x',padx=22,pady=(0,14))
-button(bottom,'Clear TV filters',scan).pack(side='left')
-button(bottom,'Exit',quit_app).pack(side='right')
-button(bottom,'Hide to tray',root.withdraw).pack(side='right',padx=8)
+button(bottom,'Exit',quit_app).pack(side='left')
+button(bottom,'Hide to tray',root.withdraw).pack(side='right')
 im=Image.new('RGBA',(64,64),bg)
 draw=ImageDraw.Draw(im)
 for x,y in [(12,28),(28,10),(44,20)]:
@@ -407,7 +437,7 @@ for x,y in [(12,28),(28,10),(44,20)]:
 def menu_item(name,fn,default=False):
     return pystray.MenuItem(name,lambda icon,item:events.put(fn),default=default)
 tray=pystray.Icon('MousePro2',im,'MousePro',pystray.Menu(
-    menu_item('Open',show,True),menu_item('Pause / resume',toggle),
+    menu_item('Open',show,True),menu_item('Lock / unlock edges (F9)',toggle),
     menu_item('Clear filters',scan),menu_item('Exit',quit_app)))
 if __name__=='__main__':
     scan()

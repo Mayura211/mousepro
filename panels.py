@@ -91,35 +91,6 @@ def brightness_base():
     )
 
     cx = W // 2
-    sun_y = SUN_CY * s
-    sr = 5 * s
-
-    d.ellipse(
-        (cx - sr, sun_y - sr, cx + sr, sun_y + sr),
-        fill=rgb(SUN_COLOR)
-    )
-
-    rw = 2 * s
-
-    for i in range(8):
-        a = i * math.pi / 4
-
-        x1 = cx + math.cos(a) * 9 * s
-        y1 = sun_y + math.sin(a) * 9 * s
-        x2 = cx + math.cos(a) * 12 * s
-        y2 = sun_y + math.sin(a) * 12 * s
-
-        d.line(
-            (x1, y1, x2, y2),
-            fill=rgb(SUN_COLOR),
-            width=rw
-        )
-
-        d.ellipse(
-            (x2-rw/2, y2-rw/2, x2+rw/2, y2+rw/2),
-            fill=rgb(SUN_COLOR)
-        )
-
     tw = BR_TRACK_W * s
     tx1 = cx - tw // 2
     tx2 = tx1 + tw
@@ -162,6 +133,17 @@ def brightness_frame(base, value):
     d = ImageDraw.Draw(img)
 
     cx = BR_W * s // 2
+    level = max(0,min(1,value/100))
+    y = SUN_CY*s
+    radius = (3.5+2.4*level)*s
+    gold = (round(195+60*level),round(155+62*level),85)
+    d.ellipse((cx-radius,y-radius,cx+radius,y+radius),fill=gold)
+    for i in range(8):
+        a=i*math.pi/4
+        inner=radius+2.5*s
+        outer=inner+(1.6+3.5*level)*s
+        d.line((cx+inner*math.cos(a),y+inner*math.sin(a),
+                cx+outer*math.cos(a),y+outer*math.sin(a)),fill=gold,width=2*s)
     tw = BR_TRACK_W * s
 
     tx1 = cx - tw // 2
@@ -186,9 +168,10 @@ def brightness_frame(base, value):
 # COMPACT VOLUME GRAPHICS
 # ============================================================
 
-def speaker_icon(d, s):
+def speaker_icon(d, s, value):
     cx = ICON_CX * s
     cy = ICON_CY * s
+    s *= 0.90 + 0.18*value/100
     icon = rgb(VOL_ICON)
 
     d.polygon(
@@ -203,18 +186,14 @@ def speaker_icon(d, s):
         fill=icon
     )
 
-    r = 5 * s
-
-    d.arc(
-        (
-            cx-1*s, cy-r,
-            cx-1*s+2*r, cy+r
-        ),
-        start=-45,
-        end=45,
-        fill=icon,
-        width=max(1, int(1.4*s))
-    )
+    if value < 0.5:
+        for direction in (-1,1):
+            d.line((cx+4*s,cy-2*s*direction,cx+8*s,cy+2*s*direction),fill=icon,width=int(1.5*s))
+    else:
+        for index in range(1+int(value>=34)+int(value>=67)):
+            radius=(4+index*3.5)*s
+            d.arc((cx+s-radius,cy-radius,cx+s+radius,cy+radius),
+                  -42,42,fill=icon,width=int(1.4*s))
 
 
 def volume_base():
@@ -241,7 +220,7 @@ def volume_base():
         fill=rgb(VOL_TRACK_BG)
     )
 
-    speaker_icon(d, s)
+
 
     return img
 
@@ -253,6 +232,7 @@ def volume_frame(base, value, font):
 
     value = max(0.0, min(100.0, float(value)))
 
+    speaker_icon(d, s, value)
     cx = VT_X*s
     y1 = VT_Y1*s
     y2 = VT_Y2*s

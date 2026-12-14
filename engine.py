@@ -19,3 +19,6 @@ def opacity(level):
 
 def backend(choice, hardware):
     return 'TV' if choice=='TV' or (choice=='Auto' and hardware is None) else 'DDC'
+
+def edge_enabled(locked, ctrl):
+    return not locked or ctrl

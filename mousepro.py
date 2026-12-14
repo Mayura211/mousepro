@@ -87,6 +87,8 @@ def place(box,rect,alpha):
     gui.SetWindowPos(h,-1,l,t,r-l,b-t,0x10|0x40)
     box.attributes('-alpha',alpha)
 
+from panels import SidePanels
+sides=SidePanels(root)
 osd=floatbox()
 caption=label(osd,'',mint,13,True)
 caption.pack(fill='both',expand=True)
@@ -186,6 +188,8 @@ def scan():
         clear(key)
     methods.clear()
     levels.clear()
+    sides.hover(None,None)
+    sides.layout(api.GetSystemMetrics(0),api.GetSystemMetrics(1))
     status.set('Ready   /   Choose TV if hardware brightness has no effect.')
     for k,fn in zip(channels,[win.outputs,win.displays]):
         try:
@@ -244,7 +248,7 @@ def flush():
             else:
                 busy.add(key)
                 threading.Thread(target=write,args=(key,v,generation),daemon=True).start()
-            toast(('Volume' if k=='audio' else 'Brightness')+'    '+str(v)+'%')
+            sides.show(k,v)
         except Exception as e:
             if '--smoke' in sys.argv: raise
             status.set(str(e)[:70])
@@ -301,8 +305,14 @@ def tick():
         root.after(200,tick)
         return
     k=edge(rect,x,y,4) if rect and not paused.get() and (not hold.get() or api.GetAsyncKeyState(17)&0x8000) else None
+    if not k and sides.focus and rect and not paused.get() and (not hold.get() or api.GetAsyncKeyState(17)&0x8000):
+        panel=sides.items[sides.focus]
+        if panel.y<=y<panel.y+panel.h and 0<=x<rect[2]:
+            if (sides.focus=='audio' and x<panel.shown_x+panel.w) or (sides.focus=='screen' and x>=panel.shown_x):
+                k=sides.focus
     key=current(k) if k else None
     value=levels.get((k,key))
+    sides.hover(k,value)
     if value is None:
         active=None
     elif not active or active[:2]!=(k,key):
@@ -394,8 +404,14 @@ tray=pystray.Icon('MousePro2',im,'MousePro',pystray.Menu(
 if __name__=='__main__':
     scan()
     if '--smoke' in sys.argv:
-        root.update()
-        root.destroy()
+        def fail(*args):
+            sys.excepthook(*args)
+            os._exit(1)
+        root.report_callback_exception=fail
+        sides.show('audio',65)
+        sides.show('screen',75)
+        root.after(400,root.destroy)
+        root.mainloop()
     else:
         tray.run_detached()
         root.protocol('WM_DELETE_WINDOW',root.withdraw)

@@ -1,0 +1,32 @@
+name: Windows beta
+on:
+  push:
+    branches: [main]
+    paths: ['RELEASE.md']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: .\Build.cmd
+        shell: cmd
+      - name: Launch packaged app
+        run: |
+          $p = Start-Process dist\MousePro.exe -ArgumentList '--smoke' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Smoke test failed' }
+          (Get-FileHash dist\MousePro.exe).Hash | Set-Content dist\SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MousePro
+          path: dist/
+      - if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v2.0.0-beta.1" dist/MousePro.exe dist/SHA256.txt --target $env:GITHUB_SHA --prerelease --title "MousePro v2.0.0-beta.1" --notes-file RELEASE.md

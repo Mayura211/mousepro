@@ -22,6 +22,8 @@ jobs:
           $p = Start-Process dist\MousePro.exe -ArgumentList '--smoke' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw 'Smoke test failed' }
           (Get-FileHash dist\MousePro.exe).Hash | Set-Content dist\SHA256.txt
+      - name: Build and verify Windows installer
+        run: .\installer-test.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: MousePro
@@ -38,4 +40,4 @@ jobs:
             Write-Host "Already published $version"
             exit 0
           }
-          gh release create "$version" dist/MousePro.exe dist/SHA256.txt --target $env:GITHUB_SHA --prerelease --title "MousePro $version" --notes-file RELEASE.md
+          gh release create "$version" dist/MousePro_Setup.exe dist/MousePro.exe dist/SHA256.txt --target $env:GITHUB_SHA --prerelease --title "MousePro $version" --notes-file RELEASE.md

@@ -1,5 +1,6 @@
 # MousePro 2.0 beta
 
+Download MousePro_Setup.exe from Releases. Startup is enabled by default. Right-click the tray icon and exit before uninstalling in Windows Settings.\n
 Extract all files. Close older MousePro instances. Run Start.cmd with Python 3.11 or 3.12 and internet access on first launch. Build.cmd creates dist\MousePro.exe. Close MousePro before building.
 
 - Rest at the left or right edge of the primary desktop for 180 ms, then slide up or down. Corners are excluded. Use Require Ctrl to avoid accidental changes. Higher pixels per percent gives finer control.

@@ -1,1 +1,1 @@
-Classic side panels restored from MousePro Professional Edition. Hover at the left edge for volume or the right edge for brightness. Panels slide and fade out after leaving. F9 pauses edge controls. F10 opens settings. Portable unsigned Windows beta.
+Download MousePro_Setup.exe to install for your Windows account. Start at sign-in is checked by default. Exit from the tray before updating or uninstalling via Windows Settings. Preferences are retained. MousePro.exe is the portable alternative. Both are unsigned.

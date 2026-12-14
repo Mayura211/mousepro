@@ -13,8 +13,12 @@ except Exception:
     c.windll.user32.SetProcessDPIAware()
 import windows as win
 
+import win32event
+open_event=win32event.CreateEvent(None,False,False,r'Local\MousePro2Open')
 mutex=c.windll.kernel32.CreateMutexW(None,False,'Local\\MouseProStudio2')
 if c.windll.kernel32.GetLastError()==183:
+    if '--tray' not in sys.argv:
+        win32event.SetEvent(open_event)
     sys.exit()
 path=Path(os.environ['LOCALAPPDATA'])/'MousePro2'/'preferences.json'
 try:
@@ -22,6 +26,8 @@ try:
 except Exception:
     prefs={}
 root=tk.Tk()
+if '--tray' in sys.argv:
+    root.withdraw()
 root.title('MousePro   /   2.0 beta')
 bg='#101621'
 card='#1b2535'
@@ -272,6 +278,8 @@ def quit_app():
 keys=set()
 def tick():
     global active
+    if win32event.WaitForSingleObject(open_event,0)==0:
+        show()
     while not events.empty():
         event=events.get()
         if callable(event):

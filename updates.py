@@ -2,7 +2,7 @@ import re
 import json
 from urllib.request import Request, urlopen
 
-VERSION = 'v2.0.0-beta.4'
+VERSION = 'v2.0.0-beta.5'
 RELEASES = 'https://github.com/Mayura211/mousepro/releases'
 
 def rank(tag):

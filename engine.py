@@ -22,3 +22,8 @@ def backend(choice, hardware):
 
 def edge_enabled(locked, ctrl):
     return not locked or ctrl
+
+def shortcut(code, pair, shifted):
+    if code not in pair:
+        return None
+    return ('screen' if shifted else 'audio', -2 if code==pair[0] else 2)

@@ -16,3 +16,8 @@ Extract all files. Close older MousePro instances. Run Start.cmd with Python 3.1
 - Enable DDC/CI on compatible monitors. Auto uses TV mode if reading fails. If hardware reports success but nothing changes, select TV manually. TV uses a click-through black layer limited to 85% opacity. 100% removes it. Filters reset on refresh, mode changes, device changes and exit. Mirrored displays cannot be dimmed independently. Exclusive fullscreen, protected video or HDR may behave differently. HDMI volume controls the Windows output only.
 
 Run python -m unittest. On Windows test two extended displays, default changes, unplug/reconnect a pinned headset, and verify mouse clicks through TV mode. Check F9, F10 and tray exit. The workflow builds on manual dispatch and publishes a prerelease when VERSION changes on main to a new beta tag. Physical hardware checks are pending.
+
+## Quick controls
+Click the speaker or sun to open a device mixer. Release a slider to apply its value without changing your pin. Pin selects the target for edge and keyboard controls, without changing Windows playback routing. Escape closes the mixer. The same lists open from the device headings in Settings.
+
+In Controls & keys, optionally enable and customize two global function keys. The defaults are F7 and F8 for volume and Shift + F7 and Shift + F8 for brightness. Steps are two percentage points. Keys remain available to other apps. F9 locks mouse edges only.

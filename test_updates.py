@@ -15,3 +15,10 @@ class TestControls(unittest.TestCase):
         self.assertIsNone(newest([build(VERSION),build('bad'),dict(build('v9.0.0'),draft=True)]))
         self.assertEqual(newest([build('v2.0.0-beta.10'),build('v2.0.0-beta.9')]),'v2.0.0-beta.10')
         self.assertEqual(newest([build('v2.0.0'),build('v2.0.0-beta.99')]),'v2.0.0')
+
+class ShortcutTests(unittest.TestCase):
+    def test_pair(self):
+        from engine import shortcut
+        self.assertEqual(shortcut(118,[118,119],False),('audio',-2))
+        self.assertEqual(shortcut(119,[118,119],True),('screen',2))
+        self.assertIsNone(shortcut(120,[118,119],True))

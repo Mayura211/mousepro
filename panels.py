@@ -349,8 +349,8 @@ class Panel:
             import win32gui as gui
             self.win.update_idletasks()
             hwnd = gui.GetParent(self.win.winfo_id()) or self.win.winfo_id()
-            # Click-through, no focus changes, no taskbar entry.
-            gui.SetWindowLong(hwnd, -20, gui.GetWindowLong(hwnd, -20) | 0x080800A0)
+            # Allow icon clicks, no focus changes, no taskbar entry.
+            gui.SetWindowLong(hwnd, -20, gui.GetWindowLong(hwnd, -20) | 0x08080080)
             if not self.cur_a:
                 self.disp_v = self.tgt_v
             self.win.deiconify()

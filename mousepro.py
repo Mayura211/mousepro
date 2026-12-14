@@ -3,7 +3,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 import win32api as api, win32gui as gui, win32con as wc
-import pystray, updates, webbrowser
+import pystray, updates
 from engine import edge_enabled, shortcut
 from tkinter import messagebox
 from PIL import Image, ImageDraw
@@ -276,15 +276,72 @@ def check_updates():
         events.put(lambda:finish_check(result))
     threading.Thread(target=worker,daemon=True).start()
 
-def finish_check(tag):
+def finish_check(info):
     update_btn.config(state='normal',text='Check for updates')
-    if tag is False:
-        if messagebox.askyesno('MousePro','Could not check for updates. Open GitHub Releases?',parent=root):
-            webbrowser.open(updates.RELEASES)
-    elif tag is None:
-        messagebox.showinfo('MousePro','No newer Windows installer found.',parent=root)
-    elif messagebox.askyesno('MousePro',f'{tag} is available. Download the installer?\n\nExit MousePro before running setup.',parent=root):
-        webbrowser.open(updates.RELEASES+'/download/'+tag+'/MousePro_Setup.exe')
+    if info is False:
+        messagebox.showerror('MousePro','Could not check for a verified update. Please try again later.',parent=root)
+    elif info is None:
+        messagebox.showinfo('MousePro','You have the latest available installer.',parent=root)
+    elif messagebox.askyesno('MousePro',f'{info[0]} is available ({info[1]/1048576:.1f} MB).\nDownload inside MousePro?',parent=root):
+        begin_download(info)
+
+def begin_download(info):
+    update_btn.config(state='disabled',text='Downloading…')
+    window=tk.Toplevel(root,bg=bg)
+    window.title('MousePro update')
+    window.transient(root)
+    window.resizable(False,False)
+    window.grab_set()
+    label(window,'MousePro  ·  '+info[0],white,14,True).pack(padx=30,pady=(20,8))
+    meter=ttk.Progressbar(window,length=320,maximum=100)
+    meter.pack(padx=24,pady=8)
+    note=label(window,'Connecting to GitHub…',muted)
+    note.pack()
+    stop=threading.Event()
+    def reset():
+        update_btn.config(state='normal',text='Check for updates')
+        window.destroy()
+    def cancel():
+        stop.set()
+        action.config(state='disabled')
+        note.config(text='Cancelling…')
+    action=button(window,'Cancel',cancel)
+    action.pack(pady=16)
+    window.protocol('WM_DELETE_WINDOW',cancel)
+    def progress(n):
+        if not stop.is_set():
+            meter.config(value=n)
+            note.config(text=f'Downloading   {n}%' if n<100 else 'Verifying SHA-256…')
+    def complete(dest):
+        if stop.is_set() or not dest:
+            reset()
+            if dest:
+                dest.unlink(missing_ok=True)
+            if not stop.is_set():
+                messagebox.showerror('MousePro','Download or verification failed. No changes were made.',parent=root)
+            return
+        def later():
+            reset()
+            dest.unlink(missing_ok=True)
+        def apply():
+            try:
+                updates.install(dest,info)
+            except (OSError,ValueError):
+                messagebox.showerror('MousePro','Could not start the verified installer.',parent=window)
+                return
+            window.withdraw()
+            events.put(quit_app)
+        note.config(text='Verified  ·  MousePro will close and reopen.')
+        action.config(text='Install and restart',command=apply,state='normal')
+        window.protocol('WM_DELETE_WINDOW',later)
+    def worker():
+        try:
+            dest=updates.download(info,path.parent/'Downloads',
+                lambda percent:events.put(lambda:progress(percent)),stop)
+        except Exception:
+            dest=None
+        events.put(lambda:complete(dest))
+    threading.Thread(target=worker,daemon=True).start()
 
 def show():
     root.deiconify()

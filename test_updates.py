@@ -22,3 +22,27 @@ class ShortcutTests(unittest.TestCase):
         self.assertEqual(shortcut(118,[118,119],False),('audio',-2))
         self.assertEqual(shortcut(119,[118,119],True),('screen',2))
         self.assertIsNone(shortcut(120,[118,119],True))
+
+class DownloadTests(unittest.TestCase):
+    def test_verified_update(self):
+        import updates, io, threading, tempfile, hashlib
+        from unittest.mock import patch
+        data=b'test content'
+        info=('v8.0.0',len(data),hashlib.sha256(data).hexdigest())
+        with tempfile.TemporaryDirectory() as folder:
+            def fetch(payload,stop=False):
+                cancel=threading.Event()
+                if stop: cancel.set()
+                with patch('updates.urlopen',return_value=io.BytesIO(payload)):
+                    return updates.download(info,Path(folder),lambda n:None,cancel)
+            exe=fetch(data)
+            self.assertEqual(exe.read_bytes(),data)
+            with self.assertRaises(ValueError): fetch(data[:-1])
+            with self.assertRaises(ValueError): fetch(b'x'*len(data))
+            with self.assertRaises(InterruptedError): fetch(data,True)
+            with patch('updates.subprocess.Popen') as launch:
+                updates.install(exe,info)
+                self.assertIn('/MOUSEPROUPDATE=1',launch.call_args.args[0])
+                exe.write_bytes(b'x'*len(data))
+                with self.assertRaises(ValueError): updates.install(exe,info)
+                launch.assert_called_once()

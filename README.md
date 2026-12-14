@@ -21,3 +21,6 @@ Run python -m unittest. On Windows test two extended displays, default changes, 
 Click the speaker or sun to open a device mixer. Release a slider to apply its value without changing your pin. Pin selects the target for edge and keyboard controls, without changing Windows playback routing. Escape closes the mixer. The same lists open from the device headings in Settings.
 
 In Controls & keys, optionally enable and customize two global function keys. The defaults are F7 and F8 for volume and Shift + F7 and Shift + F8 for brightness. Steps are two percentage points. Keys remain available to other apps. F9 locks mouse edges only.
+
+## Updating
+From beta 6 onward use F10 → Check for updates → Download → Install and restart. A Windows setup progress window appears and MousePro reopens. This updates the installed copy. Portable users who choose this option install a separate copy. No system restart is requested. The SHA-256 check detects corrupted downloads and does not replace publisher signing.

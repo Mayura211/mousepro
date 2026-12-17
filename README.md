@@ -12,13 +12,13 @@ Extract all files. Close older MousePro instances. Run Start.cmd with Python 3.1
 
 - Rest at the left or right edge of the primary desktop for 180 ms, then slide up or down. Corners are excluded. F9 toggles a silent lock. Hold Ctrl to use locked edges. Higher pixels per percent gives finer control.
 - Left controls the default Windows playback endpoint. Right controls the primary monitor. Choose a dropdown device to pin it or press Pin device to freeze the current target. Unpin returns to automatic routing. Selection affects MousePro only. It does not switch audio playback. Missing pins stay offline. Reselect after driver or port changes if needed.
-- Release sliders to apply. F9 toggles edge lock, F10 restores the window. Closing hides to tray. Exit removes filters. Preferences live in %LOCALAPPDATA%\MousePro2.
-- Enable DDC/CI on compatible monitors. Auto uses TV mode if reading fails. If hardware reports success but nothing changes, select TV manually. TV uses a click-through black layer limited to 85% opacity. 100% removes it. Filters reset on refresh, mode changes, device changes and exit. Mirrored displays cannot be dimmed independently. Exclusive fullscreen, protected video or HDR may behave differently. HDMI volume controls the Windows output only.
+- Sliders apply while you drag; arrow keys and the mouse wheel also work. F9 toggles edge lock, F10 restores the window. Closing hides to tray. Exit removes filters. Preferences live in %LOCALAPPDATA%\MousePro2.
+- Enable DDC/CI on compatible monitors. Laptop screens use the Windows (WMI) brightness control. Auto uses TV mode if neither method can read the monitor. A failed write keeps the current mode. If hardware reports success but nothing changes, select TV manually. TV uses a click-through black layer limited to 85% opacity. 100% removes it. Filters reset on Refresh, Clear TV filters, a mode change for that monitor, and exit. They survive audio and monitor changes. Mirrored displays cannot be dimmed independently. Exclusive fullscreen, protected video or HDR may behave differently. HDMI volume controls the Windows output only.
 
 Run python -m unittest. On Windows test two extended displays, default changes, unplug/reconnect a pinned headset, and verify mouse clicks through TV mode. Check F9, F10 and tray exit. The workflow builds on manual dispatch and publishes a prerelease when VERSION changes on main to a new beta tag. Physical hardware checks are pending.
 
 ## Quick controls
-Click the speaker or sun to open a device mixer. Release a slider to apply its value without changing your pin. Pin selects the target for edge and keyboard controls, without changing Windows playback routing. Escape closes the mixer. The same lists open from the device headings in Settings.
+Click the speaker or sun to open a device mixer. Drag a slider to set that device without changing your pin. Pin selects the target for edge and keyboard controls, without changing Windows playback routing. Escape closes the mixer. The same lists open from the device headings in Settings.
 
 In Controls & keys, optionally enable and customize two global function keys. The defaults are F7 and F8 for volume and Shift + F7 and Shift + F8 for brightness. Steps are two percentage points. Keys remain available to other apps. F9 locks mouse edges only.
 

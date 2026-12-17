@@ -3,14 +3,19 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 import win32api as api, win32gui as gui, win32con as wc
-import pystray, updates
+import pystray, updates, ui
+from brightness import Controller
 from engine import edge_enabled, shortcut
 from tkinter import messagebox
 from PIL import Image, ImageDraw
 from engine import target, edge, adjust, opacity, backend
 
+# The handle argument must be pointer sized, and failure is reported by the return value.
 try:
-    c.windll.user32.SetProcessDpiAwarenessContext(-4)
+    set_context=c.windll.user32.SetProcessDpiAwarenessContext
+    set_context.argtypes=[c.c_void_p]
+    if not set_context(c.c_void_p(-4)):
+        c.windll.user32.SetProcessDPIAware()
 except Exception:
     c.windll.user32.SetProcessDPIAware()
 import windows as win
@@ -30,16 +35,11 @@ except Exception:
 root=tk.Tk()
 if '--tray' in sys.argv:
     root.withdraw()
-root.title('MousePro   /   2.0 beta')
-bg='#101320'
-card='#1d2336'
-mint='#83ebd0'
-white='#f2f6ff'
-muted='#afbdd3'
-root.configure(bg=bg)
+root.title('MousePro')
 root.resizable(False,False)
-root.option_add('*Font','{Segoe UI} 10')
-root.option_add('*TCombobox*Listbox.font','{Segoe UI} 10')
+ui.init(root)
+px,label=ui.px,ui.label
+bg,card,white,muted,mint=ui.BG,ui.CARD,ui.TEXT,ui.MUTED,ui.ACCENT
 events=queue.Queue()
 channels=['audio','screen']
 devices={k:{} for k in channels}
@@ -50,7 +50,7 @@ methods={}
 shades={}
 rows={}
 pending={}
-busy=set()
+soft={}                      # software dimming level per monitor, kept across rescans
 generation=0
 active=None
 hold=tk.BooleanVar(value=prefs.get('hold',False))
@@ -62,6 +62,7 @@ choices=['F'+str(i) for i in (1,2,3,4,5,6,7,8,11,12)]
 enabled=tk.BooleanVar(value=prefs.get('enabled',False))
 bindings=[tk.StringVar(value=v) for v in prefs.get('bindings',['F7','F8'])]
 repeat={}
+controller=Controller(win.brightness,lambda *event:events.put(event),setup=win.init_com)
 
 def save():
     try:
@@ -72,13 +73,11 @@ def save():
     except OSError:
         status.set('Preferences could not be saved.')
 
-def label(parent,text,color=white,size=10,bold=False):
-    return tk.Label(parent,text=text,bg=parent['bg'],fg=color,
-                    font=('Segoe UI',size,'bold' if bold else 'normal'))
-
-def button(parent,text,fn):
-    return tk.Button(parent,text=text,command=fn,bg='#304057',fg=white,bd=0,
-                     padx=13,pady=6,activebackground=mint,cursor='hand2')
+def button(parent,text,fn,tip=None,accent=False):
+    b=ui.Button(parent,text,fn,accent)
+    if tip:
+        ui.Tooltip(b,tip)
+    return b
 
 def floatbox():
     box=tk.Toplevel(root,bg='black')
@@ -100,7 +99,7 @@ def place(box,rect,alpha):
     box.attributes('-alpha',alpha)
 
 from panels import SidePanels
-sides=SidePanels(root)
+sides=SidePanels(root,ui.scale)
 def clear(key):
     if key in shades:
         shades.pop(key).destroy()
@@ -116,6 +115,9 @@ def dim(key,value):
 def current(k):
     return target(devices[k],pins[k])
 
+def display_method(key):
+    return methods.get(key,'Checking…' if key else 'Offline')
+
 def render(k):
     combo,bar,amount,lock,detail=rows[k]
     key=current(k)
@@ -127,17 +129,18 @@ def render(k):
     combo['values']=names
     combo.current(0 if pins[k]=='auto' else list(data).index(key)+1 if key else len(names)-1)
     lock.config(text='Unpin' if pins[k]!='auto' else 'Pin device')
+    lock.set_accent(pins[k]!='auto')
     val=levels.get((k,key))
-    bar.config(state='normal')
-    bar.set(val if val is not None else 0)
-    if val is None:
-        bar.config(state='disabled')
+    bar.set(val,val is not None)
     amount.config(text='—' if val is None else str(val)+'%')
-    note=data[key]['name'] if key else 'No active target'
-    if k=='screen':
-        mode.set(modes.get(key,'Auto'))
-        note+='  /  '+methods.get(key,'Checking…' if key else 'Offline')
-    detail.config(text=note[:65])
+    if not data:
+        note='No audio output detected. Connect a device, then Refresh.' if k=='audio' else 'No display detected. Reconnect, then Refresh.'
+    else:
+        note=data[key]['name'] if key else 'Pinned device is offline'
+        if k=='screen':
+            mode.set(modes.get(key,'Auto'))
+            note+='  ·  '+display_method(key)
+    detail.config(text=note[:72])
 
 def choose(k,pin):
     global active
@@ -157,95 +160,117 @@ def pin(k):
     elif current(k):
         choose(k,current(k))
 
-def probe(key,g):
-    try:
-        value=win.brightness(key)
-    except Exception:
-        value=None
-    events.put(('probe',key,g,value))
-
 def configure(key,value):
     method=backend(modes.get(key,'Auto'),value)
     if method=='TV':
-        levels['screen',key]=100
+        level=soft.get(key,100)
+        levels['screen',key]=level
         methods[key]='TV • software dimming'
+        dim(key,level)
     else:
+        clear(key)
         levels['screen',key]=value
-        methods[key]='DDC hardware' if value is not None else 'DDC unavailable • select TV'
+        methods[key]='Hardware control' if value is not None else 'DDC unavailable • select TV'
     render('screen')
 
-def scan():
-    global generation,active
-    dismiss()
+def load(k):
+    try:
+        found=win.outputs() if k=='audio' else win.displays()
+        devices[k]=dict(sorted(found.items(),key=lambda item:not item[1]['main']))
+    except Exception as e:
+        if '--smoke' in sys.argv: raise
+        devices[k]={}
+        status.set(str(e)[:70])
+
+def scan_audio():
+    for item in [i for i in pending if i[0]=='audio']:
+        del pending[item]
+    for item in [i for i in levels if i[0]=='audio']:
+        del levels[item]
+    load('audio')
+    for key,d in devices['audio'].items():
+        try:
+            levels['audio',key]=win.volume(d)
+        except Exception:
+            status.set('Audio device unavailable. Reconnect and refresh.')
+    render('audio')
+
+def scan_screens():
+    global generation
     generation+=1
-    active=None
-    pending.clear()
+    controller.reset()
+    for item in [i for i in pending if i[0]=='screen']:
+        del pending[item]
     for key in list(shades):
         clear(key)
     methods.clear()
-    levels.clear()
+    for item in [i for i in levels if i[0]=='screen']:
+        del levels[item]
     sides.hover(None,None)
     sides.layout(api.GetSystemMetrics(0),api.GetSystemMetrics(1))
-    status.set('Ready   /   Choose TV if hardware brightness has no effect.')
-    for k,fn in zip(channels,[win.outputs,win.displays]):
-        try:
-            devices[k]=dict(sorted(fn().items(),key=lambda item:not item[1]['main']))
-        except Exception as e:
-            if '--smoke' in sys.argv: raise
-            devices[k]={}
-            status.set(str(e)[:70])
-        for key,d in devices[k].items():
-            if k=='audio':
-                try:
-                    levels[k,key]=win.volume(d)
-                except Exception:
-                    status.set('Audio device unavailable. Reconnect and refresh.')
-            elif modes.get(key)=='TV':
-                configure(key,None)
-            else:
-                threading.Thread(target=probe,args=(key,generation),daemon=True).start()
-        render(k)
+    load('screen')
+    for key in devices['screen']:
+        if modes.get(key)=='TV':
+            configure(key,None)
+        else:
+            controller.probe(key,generation)
+    render('screen')
+
+def rebuild_quick():
+    if popup is not None:
+        mixer(quick_kind,page)
+
+def scan():
+    global active
+    dismiss()
+    active=None
+    status.set('Ready   ·   Choose TV mode if hardware brightness has no effect.')
+    scan_audio()
+    scan_screens()
+
+def clear_filters():
+    soft.clear()
+    scan()
+
+def refresh_levels():
+    """Re-read hardware brightness, which can change from the monitor's own buttons."""
+    for key in devices['screen']:
+        if not methods.get(key,'TV').startswith('TV') and ('screen',key) not in pending:
+            controller.probe(key,generation)
 
 def change_mode(event):
     key=current('screen')
     if key:
         modes[key]=mode.get()
+        soft.pop(key,None)
         save()
-        scan()
+        scan_screens()
 
 def setlevel(k,v,key=None):
     if key is None:
         key=current(k)
     if not key or levels.get((k,key)) is None:
         return
-    v=max(5 if k=='screen' else 0,min(100,int(float(v))))
+    v=max(5 if k=='screen' else 0,min(100,int(round(float(v)))))
+    if v==levels[k,key]:
+        render(k)
+        return
     levels[k,key]=v
     pending[k,key]=v
-    if key!=current(k): return
-    rows[k][1].set(v)
-    rows[k][2].config(text=str(v)+'%')
-
-def write(key,v,g):
-    try:
-        win.brightness(key,v)
-        error=None
-    except Exception as e:
-        error=str(e)
-    events.put(('write',key,g,error))
+    if key==current(k):
+        render(k)
 
 def flush():
     for (k,key),v in list(pending.items()):
-        if key in busy:
-            continue
         del pending[k,key]
         try:
             if k=='audio':
                 win.volume(devices[k][key],v)
             elif methods[key].startswith('TV'):
+                soft[key]=v
                 dim(key,v)
             else:
-                busy.add(key)
-                threading.Thread(target=write,args=(key,v,generation),daemon=True).start()
+                controller.set(key,v,generation)
             if key==current(k) and not popup: sides.show(k,v)
         except Exception as e:
             if '--smoke' in sys.argv: raise
@@ -262,9 +287,9 @@ def toggle():
 
 def sync_lock():
     locked=hold.get()
-    pause.config(text='Unlock edges   F9' if locked else 'Lock edges   F9',
-                 bg=mint if locked else '#304057',fg=bg if locked else white)
-    lock_label.config(text='Locked   ·   Hold Ctrl at either edge' if locked else 'Unlocked   ·   Move along either edge')
+    pause.config(text='Unlock edges   F9' if locked else 'Lock edges   F9')
+    pause.set_accent(locked)
+    lock_label.config(text='Edges locked  ·  hold Ctrl to use' if locked else 'Edges unlocked')
 
 def check_updates():
     update_btn.config(state='disabled',text='Checking…')
@@ -288,12 +313,13 @@ def finish_check(info):
 def begin_download(info):
     update_btn.config(state='disabled',text='Downloading…')
     window=tk.Toplevel(root,bg=bg)
+    ui.dark_titlebar(window)
     window.title('MousePro update')
     window.transient(root)
     window.resizable(False,False)
     window.grab_set()
     label(window,'MousePro  ·  '+info[0],white,14,True).pack(padx=30,pady=(20,8))
-    meter=ttk.Progressbar(window,length=320,maximum=100)
+    meter=ttk.Progressbar(window,length=px(320),maximum=100)
     meter.pack(padx=24,pady=8)
     note=label(window,'Connecting to GitHub…',muted)
     note.pack()
@@ -346,8 +372,10 @@ def begin_download(info):
 def show():
     root.deiconify()
     root.lift()
+    refresh_levels()
 
 def quit_app():
+    controller.stop()
     tray.stop()
     root.destroy()
 
@@ -366,18 +394,16 @@ def refresh_quick():
     if popup is None:
         return
     k=quick_kind
-    for key,(slider,reading,pinbtn) in quick_rows.items():
+    for key,(slider,reading,pinbtn,note) in quick_rows.items():
         value=levels.get((k,key))
-        if value is not None:
-            slider.config(state='normal')
-            if not api.GetAsyncKeyState(1)&0x8000:
-                slider.set(value)
-        else:
-            slider.config(state='disabled')
+        slider.set(value,value is not None)
         reading.config(text='—' if value is None else f'{value}%')
         pinned=pins[k]==key
-        pinbtn.config(text='Unpin' if pinned else 'Pin',bg=mint if pinned else '#394362',
-                      fg=bg if pinned else white)
+        pinbtn.config(text='Unpin' if pinned else 'Pin')
+        pinbtn.set_accent(pinned)
+        d=devices[k].get(key)
+        if d:
+            note.config(text=('Primary  ·  ' if d['main'] else '')+('Playback' if k=='audio' else display_method(key)))
 
 def quick_pin(k,key):
     choose(k,'auto' if pins[k]==key else key)
@@ -388,20 +414,22 @@ def mixer(k,index=0):
     dismiss()
     sides.hover(None,None)
     quick_kind=k
-    popup=tk.Toplevel(root,bg=bg)
+    popup=tk.Toplevel(root,bg=ui.LINE)
     popup.withdraw()
     popup.overrideredirect(True)
     popup.attributes('-topmost',True)
     popup.bind('<Escape>',lambda e:dismiss())
-    header=tk.Frame(popup,bg=bg)
-    header.pack(fill='x',padx=14,pady=10)
-    label(header,'Audio outputs' if k=='audio' else 'Displays',white,14,True).pack(side='left')
-    button(header,'×',dismiss).pack(side='right')
+    body=tk.Frame(popup,bg=bg)
+    body.pack(padx=1,pady=1)
+    header=tk.Frame(body,bg=bg)
+    header.pack(fill='x',padx=px(14),pady=px(10))
+    label(header,'Audio outputs' if k=='audio' else 'Displays',white,13,True).pack(side='left')
+    button(header,'×',dismiss,'Close (Esc)').pack(side='right')
     items=list(devices[k])
-    count=max(1,min(4,(api.GetSystemMetrics(1)-200)//140))
+    count=max(1,min(4,(api.GetSystemMetrics(1)-px(200))//px(150)))
     page=max(0,min(index,(len(items)-1)//count))
     if not items:
-        label(popup,'No devices connected',muted).pack(padx=30,pady=15)
+        label(body,'No audio output detected' if k=='audio' else 'No display detected',muted).pack(padx=px(60),pady=px(24))
     for n,key in enumerate(items[page*count:(page+1)*count],page*count+1):
         d=devices[k][key]
         if k=='audio' and (k,key) not in pending:
@@ -409,47 +437,46 @@ def mixer(k,index=0):
                 levels[k,key]=win.volume(d)
             except Exception:
                 levels[k,key]=None
-        box=tk.Frame(popup,bg=card,padx=12,pady=8)
-        box.pack(fill='x',padx=12,pady=3)
-        accent='#93caff' if k=='audio' else '#ffd388'
+        box=tk.Frame(body,bg=card,padx=px(12),pady=px(8))
+        box.pack(fill='x',padx=px(12),pady=px(3))
+        accent=ui.ACCENT if k=='audio' else ui.SUN
         name=label(box,f"{n}   {d['name']}",white,10,True)
-        name.config(wraplength=275,justify='left')
+        name.config(wraplength=px(270),justify='left')
         name.grid(row=0,column=0,sticky='w')
-        pinbtn=button(box,'Pin',lambda key=key:quick_pin(k,key))
+        pinbtn=button(box,'Pin',lambda key=key:quick_pin(k,key),'Use this device for edge and keyboard control')
         pinbtn.config(width=5)
-        pinbtn.grid(row=0,column=1)
-        note=('Primary  ·  ' if d['main'] else '')+('Playback' if k=='audio' else methods.get(key,'Checking…'))
-        label(box,note,muted,9).grid(row=1,column=0,sticky='w')
-        slider=tk.Scale(box,from_=0,to=100,orient='horizontal',showvalue=False,bg=accent,
-                        troughcolor='#354159',activebackground=accent,highlightthickness=0,
-                        sliderlength=15,width=12,bd=0,length=280)
-        slider.grid(row=2,column=0,pady=5)
-        reading=label(box,'',accent,11,True)
-        reading.grid(row=2,column=1)
-        def apply(e,key=key,reading=reading):
-            setlevel(k,e.widget.get(),key)
-            reading.config(text=str(levels.get((k,key),'—'))+'%')
-        slider.bind('<ButtonRelease-1>',apply)
-        slider.bind('<KeyRelease>',apply)
-        quick_rows[key]=(slider,reading,pinbtn)
-    footer=tk.Frame(popup,bg=bg)
-    footer.pack(fill='x',padx=12,pady=10)
+        pinbtn.grid(row=0,column=1,sticky='e')
+        note=label(box,'',muted,9)
+        note.grid(row=1,column=0,sticky='w')
+        def apply(value,key=key):
+            setlevel(k,value,key)
+            refresh_quick()
+        slider=ui.Slider(box,apply,accent,5 if k=='screen' else 0,length=280)
+        slider.grid(row=2,column=0,pady=(px(4),0))
+        reading=label(box,'',white,11,True)
+        reading.config(width=5,anchor='e')
+        reading.grid(row=2,column=1,sticky='e')
+        quick_rows[key]=(slider,reading,pinbtn,note)
+    footer=tk.Frame(body,bg=bg)
+    footer.pack(fill='x',padx=px(12),pady=px(10))
     button(footer,'Follow default',lambda: (choose(k,'auto'),refresh_quick())).pack(side='left')
     if page:
-        button(footer,'‹',lambda:mixer(k,page-1)).pack(side='left',padx=4)
+        button(footer,'‹',lambda:mixer(k,page-1),'Previous devices').pack(side='left',padx=px(4))
     if (page+1)*count<len(items):
-        button(footer,'›',lambda:mixer(k,page+1)).pack(side='left')
+        button(footer,'›',lambda:mixer(k,page+1),'More devices').pack(side='left')
     button(footer,'Settings',lambda:(dismiss(),show())).pack(side='right')
     refresh_quick()
     popup.update_idletasks()
     w,h=popup.winfo_reqwidth(),popup.winfo_reqheight()
-    x=78 if k=='audio' else max(0,api.GetSystemMetrics(0)-w-78)
+    x=px(78) if k=='audio' else max(0,api.GetSystemMetrics(0)-w-px(78))
     popup.geometry(f'+{x}+{max(0,(api.GetSystemMetrics(1)-h)//2)}')
     popup.deiconify()
     popup.lift()
+    if k=='screen':
+        refresh_levels()
 
 def icon_click(k,event):
-    if event.y<=45 and edge_enabled(hold.get(),bool(api.GetAsyncKeyState(17)&0x8000)):
+    if event.y<=px(45) and edge_enabled(hold.get(),bool(api.GetAsyncKeyState(17)&0x8000)):
         if quick_kind==k:
             dismiss()
         else:
@@ -457,7 +484,7 @@ def icon_click(k,event):
 
 for kind,panel in sides.items.items():
     panel.label.bind('<Button-1>',lambda e,k=kind:icon_click(k,e))
-    panel.label.bind('<Motion>',lambda e:e.widget.config(cursor='hand2' if e.y<=45 else ''))
+    panel.label.bind('<Motion>',lambda e:e.widget.config(cursor='hand2' if e.y<=px(45) else ''))
 
 def handle_shortcuts():
     if not enabled.get():
@@ -483,8 +510,30 @@ def save_keys(event=None):
     repeat.clear()
     save()
 
+def hardware_event(action,key,g,value):
+    if g!=generation or key not in devices['screen']:
+        return
+    # A newer request from the user always wins over an older reading.
+    if ('screen',key) in pending or controller.has_write(key):
+        return
+    known=levels.get(('screen',key))
+    if action=='probe':
+        # One failed re-read must not switch a working monitor to another mode.
+        if value is not None or known is None:
+            configure(key,value)
+    elif action=='level':
+        levels['screen',key]=value
+        render('screen')
+    else:
+        if value is not None:
+            levels['screen',key]=value
+        render('screen')
+        status.set('Monitor did not accept the change. Try again, or choose TV mode.')
+    refresh_quick()
+
 keys=set()
 def tick():
+    global active
     global active
     if win32event.WaitForSingleObject(open_event,0)==0:
         show()
@@ -495,18 +544,7 @@ def tick():
             if event==quit_app:
                 return
             continue
-        action,key,g,result=event
-        if action=='write':
-            busy.discard(key)
-        if g!=generation:
-            continue
-        if action=='probe':
-            configure(key,result)
-            refresh_quick()
-        elif result:
-            pending.pop(('screen',key),None)
-            configure(key,None)
-            status.set('DDC failed. Select TV for software dimming.')
+        hardware_event(*event)
     for code,fn in [(120,toggle),(121,show)]:
         if api.GetAsyncKeyState(code)&0x8000:
             if code not in keys:
@@ -559,14 +597,25 @@ def tick():
     root.after(30,tick)
 
 def monitor():
+    global active
     try:
         screens=win.displays()
         sound=win.outputs()
         def signature(data):
             return {i:(d['main'],d.get('rect')) for i,d in data.items()}
-        if signature(screens)!=signature(devices['screen']) or signature(sound)!=signature(devices['audio']):
-            scan()
-            status.set('Devices changed • TV dimming reset.')
+        screen_change=signature(screens)!=signature(devices['screen'])
+        audio_change=signature(sound)!=signature(devices['audio'])
+        # Audio and display changes are handled apart, so plugging in a headset
+        # never touches brightness.
+        if screen_change or audio_change:
+            active=None
+            if audio_change:
+                scan_audio()
+                status.set('Audio devices updated.')
+            if screen_change:
+                scan_screens()
+                status.set('Displays updated.')
+            rebuild_quick()
         elif not active:
             key=current('audio')
             if key and ('audio',key) not in pending:
@@ -574,99 +623,97 @@ def monitor():
                 if val!=levels.get(('audio',key)):
                     levels['audio',key]=val
                     render('audio')
+                    refresh_quick()
     except Exception:
         status.set('Device check failed • use Refresh.')
     root.after(3500,monitor)
 
 top=tk.Frame(root,bg=bg)
-top.pack(fill='x',padx=22,pady=14)
-label(top,'MousePro',white,20,True).pack(side='left')
-label(top,'   '+updates.VERSION,mint,9,True).pack(side='left')
+top.pack(fill='x',padx=px(20),pady=(px(16),px(10)))
+label(top,'MousePro',white,18,True).pack(side='left')
+label(top,'  '+updates.VERSION,muted,9).pack(side='left',pady=(px(8),0))
 update_btn=button(top,'Check for updates',check_updates)
 update_btn.config(width=17)
 update_btn.pack(side='right')
-button(top,'Refresh',scan).pack(side='right',padx=6)
-style=ttk.Style(root)
-style.theme_use('clam')
-style.configure('TCombobox',padding=5,arrowsize=14,arrowcolor=white,background='#304057',bordercolor='#304057')
-style.map('TCombobox',fieldbackground=[('readonly','#26364b')],foreground=[('readonly',white)],selectbackground=[('readonly','#26364b')],selectforeground=[('readonly',white)])
-
-style.configure('TNotebook',background=bg,borderwidth=0,tabmargins=0)
-style.configure('TNotebook.Tab',background=card,foreground=muted,padding=(24,10),font=('Segoe UI',10,'bold'))
-style.map('TNotebook.Tab',background=[('selected','#393554')],foreground=[('selected','#e4d9ff')])
+button(top,'Refresh',scan,'Detect devices again and reset TV filters').pack(side='right',padx=px(6))
 tabs=ttk.Notebook(root)
-tabs.pack(fill='both',expand=True,padx=20)
+tabs.pack(fill='both',expand=True,padx=px(20))
 devices_tab=tk.Frame(tabs,bg=bg)
 controls_tab=tk.Frame(tabs,bg=bg)
-tabs.add(devices_tab,text='  Devices  ')
-tabs.add(controls_tab,text='  Controls & keys  ')
-label(devices_tab,'Click the speaker or sun on the screen edge to adjust individual devices.',muted,9).pack(pady=(12,5))
-for k,title,color in [('audio','♫    Volume    ·    Left edge','#91bcff'),('screen','☀    Brightness    ·    Right edge','#ffcf81')]:
-    f=tk.Frame(devices_tab,bg=card,padx=16,pady=10)
-    f.pack(fill='x',pady=5)
+tabs.add(devices_tab,text='Devices')
+tabs.add(controls_tab,text='Controls & keys')
+
+def card_frame(parent,pady):
+    outer=tk.Frame(parent,bg=ui.LINE)
+    outer.pack(fill='x',pady=pady)
+    inner=tk.Frame(outer,bg=card,padx=px(16),pady=px(12))
+    inner.pack(fill='x',padx=1,pady=1)
+    return inner
+
+label(devices_tab,'Click the speaker or sun at the screen edge to adjust individual devices.',muted,9).pack(anchor='w',pady=(px(10),px(2)))
+for k,title,color,every in [('audio','Volume  ·  left edge',ui.ACCENT,'All outputs  ›'),('screen','Brightness  ·  right edge',ui.SUN,'All displays  ›')]:
+    f=card_frame(devices_tab,px(5))
     f.columnconfigure(0,weight=1)
-    f.columnconfigure(1,minsize=116)
-    button(f,title,lambda k=k:mixer(k)).grid(row=0,column=0,sticky='w')
-    amount=label(f,'—',color,15,True)
-    amount.grid(row=0,column=1)
+    f.columnconfigure(1,minsize=px(116))
+    head=tk.Frame(f,bg=card)
+    head.grid(row=0,column=0,columnspan=2,sticky='ew')
+    label(head,title,white,11,True).pack(side='left')
+    button(head,every,lambda k=k:mixer(k),'Separate slider for every device').pack(side='right')
     combo=ttk.Combobox(f,width=42,state='readonly')
-    combo.grid(row=1,column=0,pady=5,sticky='ew',padx=(0,10))
+    combo.grid(row=1,column=0,pady=px(8),sticky='ew',padx=(0,px(10)))
     combo.bind('<<ComboboxSelected>>',lambda e,k=k:select(k))
-    lock=button(f,'Pin device',lambda k=k:pin(k))
+    lock=button(f,'Pin device',lambda k=k:pin(k),'Keep controlling this device when the default changes')
     lock.config(width=10)
     lock.grid(row=1,column=1,sticky='ew')
-    bar=tk.Scale(f,from_=0,to=100,orient='horizontal',showvalue=False,bg=card,
-                 fg=color,troughcolor='#384961',activebackground=color,highlightthickness=0,
-                 sliderlength=17,width=14,bd=0)
-    bar.config(bg=color)
-    bar.grid(row=2,column=0,columnspan=2,sticky='ew',pady=5)
-    bar.bind('<ButtonRelease-1>',lambda e,k=k:setlevel(k,e.widget.get()))
-    bar.bind('<KeyRelease>',lambda e,k=k:setlevel(k,e.widget.get()))
+    bar=ui.Slider(f,lambda v,k=k:setlevel(k,v),color,5 if k=='screen' else 0,length=360)
+    bar.grid(row=2,column=0,sticky='ew',padx=(0,px(10)))
+    amount=label(f,'—',white,20,True)
+    amount.grid(row=2,column=1,sticky='e')
     detail=label(f,'',muted,9)
     detail.config(anchor="w",width=1)
     detail.grid(row=3,column=0,columnspan=2,sticky='ew')
     rows[k]=combo,bar,amount,lock,detail
     if k=='screen':
-        label(f,'Brightness mode     •     TV uses a screen filter',muted,9).grid(row=4,column=0,sticky='w')
+        label(f,'Brightness mode  ·  TV uses a screen filter',muted,9).grid(row=4,column=0,sticky='w',pady=(px(8),0))
         method=ttk.Combobox(f,width=8,textvariable=mode,state='readonly',values=['Auto','DDC','TV'])
-        method.grid(row=4,column=1,pady=3)
+        method.grid(row=4,column=1,sticky='ew',pady=(px(8),0))
         method.bind('<<ComboboxSelected>>',change_mode)
-tools=tk.Frame(controls_tab,bg=card,padx=16,pady=10)
-tools.pack(fill='x',pady=(14,6))
+tools=card_frame(controls_tab,(px(12),px(5)))
 tools.columnconfigure(0,weight=1)
-lock_label=label(tools,'',white,10,True)
+lock_label=label(tools,'',white,11,True)
 lock_label.grid(row=0,column=0,sticky='w')
-pause=button(tools,'',toggle)
+pause=button(tools,'',toggle,'Stop accidental changes at the screen edges')
 pause.config(width=17)
 pause.grid(row=0,column=1,sticky='e')
 sync_lock()
 line=tk.Frame(tools,bg=card)
-line.grid(row=1,column=0,sticky='w',pady=(6,0))
+line.grid(row=1,column=0,sticky='w',pady=(px(10),0))
 label(line,'Sensitivity   ',muted,9).pack(side='left')
 sens=ttk.Combobox(line,width=3,values=[2,3,5,7,10],textvariable=speed,state='readonly')
 sens.pack(side='left')
 sens.bind('<<ComboboxSelected>>',lambda e:save())
-label(line,'   pixels per 1%    ·    F10 opens settings',muted,9).pack(side='left')
-button(tools,'Clear TV filters',scan).grid(row=1,column=1,sticky='e',pady=(6,0))
-kb=tk.Frame(controls_tab,bg=card,padx=16,pady=14)
-kb.pack(fill='x',pady=6)
+label(line,'   pixels per 1%  ·  F10 opens settings',muted,9).pack(side='left')
+button(tools,'Clear TV filters',clear_filters).grid(row=1,column=1,sticky='e',pady=(px(10),0))
+kb=card_frame(controls_tab,px(5))
 kb.columnconfigure(0,weight=1)
-label(kb,'Keyboard shortcuts',white,12,True).grid(row=0,column=0,sticky='w')
-tk.Checkbutton(kb,text='Enable',variable=enabled,command=save_keys,fg=mint,bg=card,selectcolor=bg,activebackground=card,activeforeground=mint).grid(row=0,column=1,sticky='e')
-label(kb,'Press the keys for volume. Hold Shift with them for brightness.',muted,9).grid(row=1,column=0,columnspan=2,sticky='w',pady=6)
+label(kb,'Keyboard shortcuts',white,11,True).grid(row=0,column=0,sticky='w')
+tk.Checkbutton(kb,text='Enable',variable=enabled,command=save_keys,fg=white,bg=card,selectcolor=ui.CONTROL,
+               activebackground=card,activeforeground=white,highlightthickness=0,bd=0).grid(row=0,column=1,sticky='e')
+label(kb,'Press the keys for volume. Hold Shift with them for brightness.',muted,9).grid(row=1,column=0,columnspan=2,sticky='w',pady=px(6))
 keyboxes=[]
 for i,title in enumerate(['Decrease   − 2%','Increase   + 2%']):
-    label(kb,title,white).grid(row=i+2,column=0,sticky='w',pady=8)
+    label(kb,title,white).grid(row=i+2,column=0,sticky='w',pady=px(8))
     box=ttk.Combobox(kb,width=8,textvariable=bindings[i],values=choices,state='readonly')
     box.grid(row=i+2,column=1,sticky='e')
     box.bind('<<ComboboxSelected>>',save_keys)
     keyboxes.append(box)
-label(kb,'Keys also reach the active app. F9 locks mouse edges only.',muted,9).grid(row=4,column=0,columnspan=2,sticky='w',pady=6)
-tk.Label(root,textvariable=status,fg=muted,bg=bg,font=('Segoe UI',9),width=1).pack(fill='x',padx=22,pady=6)
+label(kb,'Keys also reach the active app. F9 locks mouse edges only.',muted,9).grid(row=4,column=0,columnspan=2,sticky='w',pady=px(6))
+tk.Label(root,textvariable=status,fg=muted,bg=bg,font=('Segoe UI',9),width=1,anchor='w').pack(fill='x',padx=px(20),pady=px(6))
 bottom=tk.Frame(root,bg=bg)
-bottom.pack(fill='x',padx=22,pady=(0,14))
-button(bottom,'Exit',quit_app).pack(side='left')
-button(bottom,'Hide to tray',root.withdraw).pack(side='right')
+bottom.pack(fill='x',padx=px(20),pady=(0,px(14)))
+button(bottom,'Exit',quit_app,'Close MousePro and remove filters').pack(side='left')
+button(bottom,'Hide to tray',root.withdraw,accent=True).pack(side='right')
+ui.dark_titlebar(root)
 im=Image.new('RGBA',(64,64),bg)
 draw=ImageDraw.Draw(im)
 for x,y in [(12,28),(28,10),(44,20)]:
@@ -675,8 +722,9 @@ def menu_item(name,fn,default=False):
     return pystray.MenuItem(name,lambda icon,item:events.put(fn),default=default)
 tray=pystray.Icon('MousePro2',im,'MousePro',pystray.Menu(
     menu_item('Open',show,True),menu_item('Lock / unlock edges (F9)',toggle),
-    menu_item('Clear filters',scan),menu_item('Exit',quit_app)))
+    menu_item('Clear filters',clear_filters),menu_item('Exit',quit_app)))
 if __name__=='__main__':
+    controller.start()
     scan()
     if '--smoke' in sys.argv:
         def fail(*args):

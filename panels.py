@@ -41,14 +41,14 @@ TEXT_SIZE = 12
 # Colors
 TRANSPARENT_KEY = "#010101"
 
-PANEL_BG = "#1e2530"
-TRACK_BG = "#000000"
-FILL_COLOR = "#aab4c3"
+PANEL_BG = "#2b2b2b"
+TRACK_BG = "#1a1a1a"
+FILL_COLOR = "#ffc83d"
 SUN_COLOR = "#ffc83d"
 MOON_COLOR = "#e5e5ea"
 
-VOL_PANEL_BG = "#20252d"
-VOL_TRACK_BG = "#414954"
+VOL_PANEL_BG = "#2b2b2b"
+VOL_TRACK_BG = "#565656"
 VOL_FILL = "#60cdff"
 VOL_THUMB = "#ffffff"
 VOL_ICON = "#e8edf5"
@@ -451,22 +451,33 @@ class Panel:
 
 
 class SidePanels:
-    def __init__(self, root):
+    def __init__(self, root, scale=1.0):
+        self.scale = scale
+
+        def px(n):
+            return int(round(n * scale))
+
+        def sized(image):
+            if scale == 1.0:
+                return image
+            out = image.resize((px(image.width), px(image.height)), Image.NEAREST)
+            return out
+
         brightness = brightness_base()
         volume = volume_base()
         font = load_font(TEXT_SIZE * SS)
         self.items = {
-            'audio': Panel(root, VOL_W, VOL_H, VOL_MARGIN, 0, 0,
-                           lambda v: volume_frame(volume, v, font)),
-            'screen': Panel(root, BR_W, BR_H, 0, 0, 0,
-                            lambda v: brightness_frame(brightness, v))
+            'audio': Panel(root, px(VOL_W), px(VOL_H), px(VOL_MARGIN), 0, 0,
+                           lambda v: sized(volume_frame(volume, v, font))),
+            'screen': Panel(root, px(BR_W), px(BR_H), 0, 0, 0,
+                            lambda v: sized(brightness_frame(brightness, v)))
         }
         self.focus = None
 
     def layout(self, width, height):
         right = self.items['screen']
         right.hidden_x = width - right.w
-        right.shown_x = right.hidden_x - BR_MARGIN
+        right.shown_x = right.hidden_x - int(round(BR_MARGIN * self.scale))
         for panel in self.items.values():
             panel.y = max(0, (height - panel.h)//2)
             if panel.visible:

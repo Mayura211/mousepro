@@ -19,6 +19,42 @@ for name, args in {
 }.items():
     getattr(dx,name).argtypes=args
 
+names={}
+
+def init_com():
+    import pythoncom
+    pythoncom.CoInitialize()
+
+def wmi():
+    import win32com.client
+    return win32com.client.GetObject(r'winmgmts:\\.\root\wmi')
+
+def instance_prefix(device_id):
+    """Turn a monitor interface path into the matching WMI instance prefix."""
+    parts=device_id.split('#')
+    if len(parts)<3:
+        return None
+    return f'DISPLAY\\{parts[1]}\\{parts[2]}'.upper()+'_'
+
+def wmi_find(cls,device_id):
+    prefix=instance_prefix(device_id)
+    if prefix:
+        for item in wmi().InstancesOf(cls):
+            if str(item.InstanceName).upper().startswith(prefix):
+                return item
+    return None
+
+def friendly(device_id,fallback):
+    """Model name from the monitor EDID, cached for the session."""
+    if device_id not in names:
+        try:
+            item=wmi_find('WmiMonitorID',device_id)
+            text=''.join(chr(n) for n in (item.UserFriendlyName or ()) if n).strip() if item else ''
+        except Exception:
+            text=''
+        names[device_id]=text
+    return names[device_id] or fallback
+
 def displays():
     out={}
     for h,_,rect in api.EnumDisplayMonitors():
@@ -27,15 +63,14 @@ def displays():
         try:
             dev=api.EnumDisplayDevices(name,0,1)
             key=dev.DeviceID or name
-            label=dev.DeviceString
+            label=friendly(key,dev.DeviceString)
         except Exception:
             key,label=name,'Display'
         out[key]=dict(name=name.split('\\')[-1]+'  '+label,rect=tuple(rect),
                       main=bool(info['Flags']&1),handle=int(h))
     return out
 
-def brightness(key,value=None):
-    monitor=displays()[key]['handle']
+def ddc(monitor,value):
     count=D()
     if not dx.GetNumberOfPhysicalMonitorsFromHMONITOR(monitor,c.byref(count)) or count.value!=1:
         raise RuntimeError('Use TV mode for mirrored or unsupported displays')
@@ -55,6 +90,34 @@ def brightness(key,value=None):
         return round(100*(cur.value-lo.value)/span)
     finally:
         dx.DestroyPhysicalMonitors(1,devices)
+
+def panel(key,value):
+    """Built-in laptop screens do not speak DDC/CI; Windows exposes them via WMI."""
+    if value is None:
+        item=wmi_find('WmiMonitorBrightness',key)
+        if item is None:
+            raise RuntimeError('No hardware brightness control')
+        return int(item.CurrentBrightness)
+    item=wmi_find('WmiMonitorBrightnessMethods',key)
+    if item is None:
+        raise RuntimeError('No hardware brightness control')
+    args=item.Methods_('WmiSetBrightness').InParameters.SpawnInstance_()
+    args.Properties_.Item('Timeout').Value=0
+    args.Properties_.Item('Brightness').Value=int(value)
+    item.ExecMethod_('WmiSetBrightness',args)
+    return value
+
+def brightness(key,value=None):
+    data=displays()
+    if key not in data:
+        raise RuntimeError('Monitor disconnected')
+    try:
+        return ddc(data[key]['handle'],value)
+    except RuntimeError as error:
+        try:
+            return panel(key,value)
+        except Exception:
+            raise error
 
 def outputs():
     try:

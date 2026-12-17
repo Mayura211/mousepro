@@ -1,1 +1,9 @@
-MousePro now downloads updates inside Settings. Use Check for updates, confirm download and then choose Install and restart. The app checks the installer size and SHA-256 digest against GitHub before launch. Setup runs with a progress window and reopens MousePro. Upgrading from Beta 5 or earlier requires running MousePro_Setup.exe manually once. Windows x64, unsigned beta.
+MousePro 2.0 beta 7
+
+- More reliable brightness: monitor commands run one at a time, failed writes retry without switching mode, and the percentage is read back from the monitor.
+- Laptop screens can use Windows hardware brightness.
+- Plugging audio devices in or out no longer resets software dimming.
+- New Windows 11 style interface; sliders apply while you drag.
+- Saved preferences carry over.
+
+Windows 10/11 x64, unsigned beta. Real monitor behaviour varies by hardware.

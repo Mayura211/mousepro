@@ -1,3 +1,4 @@
+from datetime import date
 import ctypes as c, os, json, queue, time, threading, sys
 from pathlib import Path
 import tkinter as tk
@@ -57,6 +58,7 @@ hold=tk.BooleanVar(value=prefs.get('hold',False))
 speed=tk.IntVar(value=prefs.get('speed',5))
 theme=tk.StringVar(value=prefs.get('theme','Auto') if prefs.get('theme','Auto') in themes.THEME_CHOICES else 'Auto')
 warm=tk.BooleanVar(value=prefs.get('warm',False))
+greeted_year=prefs.get('greeted_year')
 last_audio={}
 mode=tk.StringVar(value='Auto')
 status=tk.StringVar(value='Detecting devices…')
@@ -71,7 +73,7 @@ def save():
     try:
         path.parent.mkdir(exist_ok=True)
         tmp=path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(dict(pins,enabled=enabled.get(),bindings=[v.get() for v in bindings],modes=modes,hold=hold.get(),speed=speed.get(),theme=theme.get(),warm=warm.get())))
+        tmp.write_text(json.dumps(dict(pins,enabled=enabled.get(),bindings=[v.get() for v in bindings],modes=modes,hold=hold.get(),speed=speed.get(),theme=theme.get(),warm=warm.get(),greeted_year=greeted_year)))
         tmp.replace(path)
     except OSError:
         status.set('Preferences could not be saved.')
@@ -104,7 +106,7 @@ def place(box,rect,alpha):
     gui.SetWindowPos(h,-1,l,t,r-l,b-t,0x10|0x40)
     box.attributes('-alpha',alpha)
 
-from panels import SidePanels
+from panels import SidePanels, NewYearGreeting
 sides=SidePanels(root,ui.scale,theme.get())
 def clear(key):
     if key in shades:
@@ -781,6 +783,14 @@ def apply_theme(event=None):
         save()
 theme_box.bind('<<ComboboxSelected>>',apply_theme)
 apply_theme()
+def show_new_year_greeting():
+    global greeted_year
+    today=date.today()
+    if themes.should_greet_new_year(theme.get(),greeted_year,today):
+        greeted_year=today.year
+        save()
+        NewYearGreeting(root,today.year,ui.scale)
+
 if __name__=='__main__':
     controller.start()
     scan()
@@ -791,6 +801,7 @@ if __name__=='__main__':
         root.report_callback_exception=fail
         sides.show('audio',65)
         sides.show('screen',75)
+        NewYearGreeting(root,2027,ui.scale,duration_ms=250)
         class TestEndpoint:
             def GetMasterVolumeLevelScalar(self): return 0.5
         class TestOutput:
@@ -810,6 +821,8 @@ if __name__=='__main__':
     else:
         tray.run_detached()
         root.protocol('WM_DELETE_WINDOW',root.withdraw)
+        if themes.should_greet_new_year(theme.get(),greeted_year):
+            root.after(300000,show_new_year_greeting)
         tick()
         flush()
         root.after(3500,monitor)

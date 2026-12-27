@@ -544,3 +544,115 @@ class SidePanels:
 
     def show(self, channel, value):
         self.items[channel].show(value)
+
+
+GR_W, GR_H = 340, 110
+
+
+def greeting_frame(year, tick, font_title, font_sub):
+    """Render one frame of the New Year fireworks & greeting card."""
+    s = 2
+    W, H = GR_W * s, GR_H * s
+    img = Image.new("RGB", (W, H), rgb(TRANSPARENT_KEY))
+    d = ImageDraw.Draw(img)
+
+    d.rounded_rectangle((0, 0, W - 1, H - 1), radius=18 * s, fill=(32, 28, 24), outline=(255, 209, 102), width=2 * s)
+
+    bursts = [
+        (46, 34, (255, 209, 102), 0),
+        (294, 32, (255, 159, 67), 9),
+        (276, 82, (96, 205, 255), 16),
+        (60, 82, (255, 107, 107), 22),
+    ]
+    for bx, by, col, offset in bursts:
+        phase = (tick + offset) % 30
+        if phase > 22:
+            continue
+        r = (3 + phase * 1.1) * s
+        for i in range(8):
+            a = i * math.pi / 4 + offset * 0.2
+            x1 = bx * s + (r * 0.45) * math.cos(a)
+            y1 = by * s + (r * 0.45) * math.sin(a)
+            x2 = bx * s + r * math.cos(a)
+            y2 = by * s + r * math.sin(a)
+            d.line((x1, y1, x2, y2), fill=col, width=max(1, int(1.6 * s)))
+        d.ellipse((bx * s - 2 * s, by * s - 2 * s, bx * s + 2 * s, by * s + 2 * s), fill=(255, 248, 220))
+
+    title = f"Happy New Year {year}!"
+    sub = "Wishing you a bright year ahead  ·  MousePro"
+    tb = d.textbbox((0, 0), title, font=font_title)
+    sb = d.textbbox((0, 0), sub, font=font_sub)
+    d.text(((W - (tb[2] - tb[0])) / 2 - tb[0], 28 * s - tb[1]), title, font=font_title, fill=(255, 215, 102))
+    d.text(((W - (sb[2] - sb[0])) / 2 - sb[0], 64 * s - sb[1]), sub, font=font_sub, fill=(230, 225, 218))
+
+    return img.resize((GR_W, GR_H), Image.LANCZOS)
+
+
+class NewYearGreeting:
+    """Floating non-intrusive New Year firework toast shown once on first boot."""
+
+    def __init__(self, root, year, scale=1.0, duration_ms=6500):
+        self.root = root
+        self.year = year
+        self.scale = scale
+        self.tick = 0
+        self.alpha = 0.0
+        self.closing = False
+        self.job = None
+
+        w = int(round(GR_W * scale))
+        h = int(round(GR_H * scale))
+        self.font_title = load_font(18 * 2)
+        self.font_sub = load_font(10 * 2)
+
+        self.win = tk.Toplevel(root)
+        self.win.withdraw()
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-alpha", 0.0)
+        self.win.configure(bg=TRANSPARENT_KEY)
+        self.win.attributes("-transparentcolor", TRANSPARENT_KEY)
+
+        self.photo = ImageTk.PhotoImage(self._render())
+        lbl = tk.Label(self.win, image=self.photo, bd=0, highlightthickness=0, bg=TRANSPARENT_KEY, cursor="hand2")
+        lbl.pack()
+        lbl.bind("<Button-1>", lambda e: self.close())
+
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        x = max(0, sw - w - int(round(20 * scale)))
+        y = max(0, sh - h - int(round(64 * scale)))
+        self.win.geometry(f"{w}x{h}+{x}+{y}")
+        self.win.update_idletasks()
+        try:
+            import win32gui as gui
+            hwnd = gui.GetParent(self.win.winfo_id()) or self.win.winfo_id()
+            gui.SetWindowLong(hwnd, -20, gui.GetWindowLong(hwnd, -20) | 0x08080080)
+        except Exception:
+            pass
+        self.win.deiconify()
+        self.win.lift()
+        self.root.after(duration_ms, self.close)
+        self._step()
+
+    def _render(self):
+        img = greeting_frame(self.year, self.tick, self.font_title, self.font_sub)
+        if self.scale != 1.0:
+            img = img.resize((int(round(GR_W * self.scale)), int(round(GR_H * self.scale))), Image.LANCZOS)
+        return img
+
+    def _step(self):
+        self.tick += 1
+        target_a = 0.0 if self.closing else 0.96
+        self.alpha += (target_a - self.alpha) * 0.16
+        try:
+            self.win.attributes("-alpha", max(0.0, min(1.0, self.alpha)))
+            self.photo.paste(self._render())
+        except tk.TclError:
+            return
+        if self.closing and self.alpha < 0.02:
+            self.win.destroy()
+            return
+        self.job = self.root.after(33, self._step)
+
+    def close(self):
+        self.closing = True

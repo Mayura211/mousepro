@@ -68,3 +68,11 @@ def holiday_badge(choice='Auto', today=None):
 def palette(choice='Auto', today=None):
     """Return the color and effect dictionary for the resolved theme."""
     return PALETTES[resolve_theme(choice, today)]
+
+
+def should_greet_new_year(choice='Auto', greeted_year=None, today=None):
+    """Return True once per New Year (Jan 1-5) when holiday visuals are enabled."""
+    if choice == 'Default':
+        return False
+    today = today or date.today()
+    return today.month == 1 and 1 <= today.day <= 5 and greeted_year != today.year

@@ -3,7 +3,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk
 import win32api as api, win32gui as gui, win32con as wc
-import pystray, updates, ui
+import pystray, updates, ui, themes
 from brightness import Controller
 from engine import edge_enabled, shortcut
 from tkinter import messagebox
@@ -55,6 +55,9 @@ generation=0
 active=None
 hold=tk.BooleanVar(value=prefs.get('hold',False))
 speed=tk.IntVar(value=prefs.get('speed',5))
+theme=tk.StringVar(value=prefs.get('theme','Auto') if prefs.get('theme','Auto') in themes.THEME_CHOICES else 'Auto')
+warm=tk.BooleanVar(value=prefs.get('warm',False))
+last_audio={}
 mode=tk.StringVar(value='Auto')
 status=tk.StringVar(value='Detecting devices…')
 
@@ -68,7 +71,7 @@ def save():
     try:
         path.parent.mkdir(exist_ok=True)
         tmp=path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(dict(pins,enabled=enabled.get(),bindings=[v.get() for v in bindings],modes=modes,hold=hold.get(),speed=speed.get())))
+        tmp.write_text(json.dumps(dict(pins,enabled=enabled.get(),bindings=[v.get() for v in bindings],modes=modes,hold=hold.get(),speed=speed.get(),theme=theme.get(),warm=warm.get())))
         tmp.replace(path)
     except OSError:
         status.set('Preferences could not be saved.')
@@ -79,8 +82,11 @@ def button(parent,text,fn,tip=None,accent=False):
         ui.Tooltip(b,tip)
     return b
 
+def shade_color():
+    return '#241000' if warm.get() else 'black'
+
 def floatbox():
-    box=tk.Toplevel(root,bg='black')
+    box=tk.Toplevel(root,bg=shade_color())
     box.withdraw()
     box.overrideredirect(True)
     box.attributes('-topmost',True)
@@ -99,7 +105,7 @@ def place(box,rect,alpha):
     box.attributes('-alpha',alpha)
 
 from panels import SidePanels
-sides=SidePanels(root,ui.scale)
+sides=SidePanels(root,ui.scale,theme.get())
 def clear(key):
     if key in shades:
         shades.pop(key).destroy()
@@ -266,7 +272,7 @@ def flush():
         try:
             if k=='audio':
                 win.volume(devices[k][key],v)
-            elif methods[key].startswith('TV'):
+            elif methods.get(key,'').startswith('TV'):
                 soft[key]=v
                 dim(key,v)
             else:
@@ -475,6 +481,24 @@ def mixer(k,index=0):
     if k=='screen':
         refresh_levels()
 
+def toggle_mute():
+    key=current('audio')
+    val=levels.get(('audio',key))
+    if not key or val is None:
+        return
+    if val>0:
+        last_audio[key]=val
+        setlevel('audio',0,key)
+    else:
+        setlevel('audio',last_audio.get(key,50),key)
+    refresh_quick()
+
+def toggle_warm():
+    col=shade_color()
+    for box in shades.values():
+        box.config(bg=col)
+    save()
+
 def icon_click(k,event):
     if event.y<=px(45) and edge_enabled(hold.get(),bool(api.GetAsyncKeyState(17)&0x8000)):
         if quick_kind==k:
@@ -484,6 +508,8 @@ def icon_click(k,event):
 
 for kind,panel in sides.items.items():
     panel.label.bind('<Button-1>',lambda e,k=kind:icon_click(k,e))
+    if kind=='audio':
+        panel.label.bind('<Button-2>',lambda e:toggle_mute() if e.y<=px(45) and edge_enabled(hold.get(),bool(api.GetAsyncKeyState(17)&0x8000)) else None)
     panel.label.bind('<Motion>',lambda e:e.widget.config(cursor='hand2' if e.y<=px(45) else ''))
 
 def handle_shortcuts():
@@ -533,7 +559,6 @@ def hardware_event(action,key,g,value):
 
 keys=set()
 def tick():
-    global active
     global active
     if win32event.WaitForSingleObject(open_event,0)==0:
         show()
@@ -632,6 +657,8 @@ top=tk.Frame(root,bg=bg)
 top.pack(fill='x',padx=px(20),pady=(px(16),px(10)))
 label(top,'MousePro',white,18,True).pack(side='left')
 label(top,'  '+updates.VERSION,muted,9).pack(side='left',pady=(px(8),0))
+holiday_lbl=label(top,'',mint,9,True)
+holiday_lbl.pack(side='left',padx=(px(10),0),pady=(px(8),0))
 update_btn=button(top,'Check for updates',check_updates)
 update_btn.config(width=17)
 update_btn.pack(side='right')
@@ -694,6 +721,14 @@ sens.pack(side='left')
 sens.bind('<<ComboboxSelected>>',lambda e:save())
 label(line,'   pixels per 1%  ·  F10 opens settings',muted,9).pack(side='left')
 button(tools,'Clear TV filters',clear_filters).grid(row=1,column=1,sticky='e',pady=(px(10),0))
+look=tk.Frame(tools,bg=card)
+look.grid(row=2,column=0,columnspan=2,sticky='ew',pady=(px(10),0))
+look.columnconfigure(1,weight=1)
+label(look,'Theme   ',muted,9).grid(row=0,column=0,sticky='w')
+theme_box=ttk.Combobox(look,width=11,values=themes.THEME_CHOICES,textvariable=theme,state='readonly')
+theme_box.grid(row=0,column=1,sticky='w')
+tk.Checkbutton(look,text='Warm night filter (TV mode)',variable=warm,command=toggle_warm,fg=white,bg=card,
+               selectcolor=ui.CONTROL,activebackground=card,activeforeground=white,highlightthickness=0,bd=0).grid(row=0,column=2,sticky='e')
 kb=card_frame(controls_tab,px(5))
 kb.columnconfigure(0,weight=1)
 label(kb,'Keyboard shortcuts',white,11,True).grid(row=0,column=0,sticky='w')
@@ -712,17 +747,40 @@ tk.Label(root,textvariable=status,fg=muted,bg=bg,font=('Segoe UI',9),width=1,anc
 bottom=tk.Frame(root,bg=bg)
 bottom.pack(fill='x',padx=px(20),pady=(0,px(14)))
 button(bottom,'Exit',quit_app,'Close MousePro and remove filters').pack(side='left')
-button(bottom,'Hide to tray',root.withdraw,accent=True).pack(side='right')
+hide_btn=button(bottom,'Hide to tray',root.withdraw,accent=True)
+hide_btn.pack(side='right')
 ui.dark_titlebar(root)
-im=Image.new('RGBA',(64,64),bg)
-draw=ImageDraw.Draw(im)
-for x,y in [(12,28),(28,10),(44,20)]:
-    draw.rounded_rectangle((x,y,x+8,52),4,fill=mint)
+def tray_image(pal):
+    im=Image.new('RGBA',(64,64),bg)
+    draw=ImageDraw.Draw(im)
+    for x,y in [(12,28),(28,10),(44,20)]:
+        draw.rounded_rectangle((x,y,x+8,52),4,fill=pal['accent'])
+    if pal.get('effect'):
+        draw.ellipse((46,6,58,18),fill=pal['sun'])
+    return im
 def menu_item(name,fn,default=False):
     return pystray.MenuItem(name,lambda icon,item:events.put(fn),default=default)
-tray=pystray.Icon('MousePro2',im,'MousePro',pystray.Menu(
-    menu_item('Open',show,True),menu_item('Lock / unlock edges (F9)',toggle),
+tray=pystray.Icon('MousePro2',tray_image(themes.palette(theme.get())),'MousePro',pystray.Menu(
+    menu_item('Open',show,True),menu_item('Mute / unmute audio',toggle_mute),
+    menu_item('Lock / unlock edges (F9)',toggle),
     menu_item('Clear filters',clear_filters),menu_item('Exit',quit_app)))
+def apply_theme(event=None):
+    pal=themes.palette(theme.get())
+    ui.set_theme_colors(pal['accent'],pal['accent_hover'],pal['sun'],root)
+    rows['audio'][1].set_color(pal['accent'])
+    rows['screen'][1].set_color(pal['sun'])
+    sides.set_theme(theme.get())
+    badge=themes.holiday_badge(theme.get())
+    holiday_lbl.config(text=badge or '',fg=pal['accent'])
+    tray.icon=tray_image(pal)
+    sync_lock()
+    render('audio')
+    render('screen')
+    hide_btn.set_accent(True)
+    if event is not None:
+        save()
+theme_box.bind('<<ComboboxSelected>>',apply_theme)
+apply_theme()
 if __name__=='__main__':
     controller.start()
     scan()

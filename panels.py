@@ -2,6 +2,7 @@
 import tkinter as tk
 import math
 from PIL import Image, ImageTk, ImageDraw, ImageFont
+import themes
 MIN_VALUE, MAX_VALUE = 0, 100
 # Animation
 OSD_HIDE_DELAY_MS = 1500
@@ -77,7 +78,8 @@ def load_font(size):
         return ImageFont.load_default()
 
 
-def brightness_base():
+def brightness_base(pal=None):
+    pal = pal or themes.PALETTES['Default']
     s = SS
     W, H = BR_W * s, BR_H * s
 
@@ -87,7 +89,7 @@ def brightness_base():
     d.rounded_rectangle(
         (0, 0, W - 1, H - 1),
         radius=BR_RADIUS * s,
-        fill=rgb(PANEL_BG)
+        fill=rgb(pal['panel_bg'])
     )
 
     cx = W // 2
@@ -100,7 +102,7 @@ def brightness_base():
     d.rounded_rectangle(
         (tx1, ty1, tx2, ty2),
         radius=tw / 2,
-        fill=rgb(TRACK_BG)
+        fill=rgb(pal['track_bg'])
     )
 
     mr = 7 * s
@@ -121,16 +123,43 @@ def brightness_base():
             cx+cut+off,
             moon_y+cut-int(mr*0.25)
         ),
-        fill=rgb(PANEL_BG)
+        fill=rgb(pal['panel_bg'])
     )
 
     return img
 
 
-def brightness_frame(base, value):
+def _draw_festive_particles(d, w, h, s, effect, tick):
+    """Draw subtle falling snow or New Year sparkles inside the panel bounds."""
+    if not effect:
+        return
+    if effect == 'snow':
+        for i in range(7):
+            x = ((i * 19 + 11) % (w - 14) + 7) * s
+            y = ((i * 37 + tick * (1 + i % 2)) % (h - 20) + 10) * s
+            r = (1.1 if i % 2 else 1.6) * s
+            d.ellipse((x - r, y - r, x + r, y + r), fill=(235, 245, 255))
+    elif effect == 'sparkle':
+        colors = ((255, 215, 102), (255, 159, 67), (255, 245, 210))
+        for i in range(6):
+            phase = (tick + i * 7) % 24
+            if phase > 16:
+                continue
+            x = ((i * 23 + 13) % (w - 14) + 7) * s
+            y = ((i * 41 + 17) % (h - 22) + 11) * s
+            arm = (1.4 + (1.4 if phase < 8 else 0.6)) * s
+            col = colors[i % len(colors)]
+            d.line((x - arm, y, x + arm, y), fill=col, width=max(1, int(1.2 * s)))
+            d.line((x, y - arm, x, y + arm), fill=col, width=max(1, int(1.2 * s)))
+
+
+def brightness_frame(base, value, pal=None, tick=0):
+    pal = pal or themes.PALETTES['Default']
     s = SS
     img = base.copy()
     d = ImageDraw.Draw(img)
+
+    _draw_festive_particles(d, BR_W, BR_H, s, pal.get('effect'), tick)
 
     cx = BR_W * s // 2
     level = max(0,min(1,value/100))
@@ -158,7 +187,7 @@ def brightness_frame(base, value):
         d.rounded_rectangle(
             (tx1, ty2-fill_h, tx2, ty2),
             radius=min(tw/2, fill_h/2),
-            fill=rgb(FILL_COLOR)
+            fill=rgb(pal['br_fill'])
         )
 
     return img.resize((BR_W, BR_H), Image.LANCZOS)
@@ -196,7 +225,8 @@ def speaker_icon(d, s, value):
                   -42,42,fill=icon,width=int(1.4*s))
 
 
-def volume_base():
+def volume_base(pal=None):
+    pal = pal or themes.PALETTES['Default']
     s = SS
     W, H = VOL_W*s, VOL_H*s
 
@@ -206,7 +236,7 @@ def volume_base():
     d.rounded_rectangle(
         (0, 0, W-1, H-1),
         radius=VOL_RADIUS*s,
-        fill=rgb(VOL_PANEL_BG)
+        fill=rgb(pal['panel_bg'])
     )
 
     cx = VT_X*s
@@ -217,7 +247,7 @@ def volume_base():
     d.rounded_rectangle(
         (cx-half, y1, cx+half, y2),
         radius=half,
-        fill=rgb(VOL_TRACK_BG)
+        fill=rgb(pal['vol_track_bg'])
     )
 
 
@@ -225,10 +255,13 @@ def volume_base():
     return img
 
 
-def volume_frame(base, value, font):
+def volume_frame(base, value, font, pal=None, tick=0):
+    pal = pal or themes.PALETTES['Default']
     s = SS
     img = base.copy()
     d = ImageDraw.Draw(img)
+
+    _draw_festive_particles(d, VOL_W, VOL_H, s, pal.get('effect'), tick)
 
     value = max(0.0, min(100.0, float(value)))
 
@@ -245,7 +278,7 @@ def volume_frame(base, value, font):
         d.rounded_rectangle(
             (cx-half, fill_y, cx+half, y2),
             radius=half,
-            fill=rgb(VOL_FILL)
+            fill=rgb(pal['vol_fill'])
         )
 
     # Thumb
@@ -308,6 +341,7 @@ class Panel:
 
         self.tgt_v = 50.0
         self.disp_v = 50.0
+        self.frame_tick = 0
 
         self.win = tk.Toplevel(root)
         self.win.withdraw()
@@ -447,12 +481,17 @@ class Panel:
             "-alpha", max(0.0, min(1.0, self.cur_a))
         )
 
+        self.frame_tick += 1
         self.photo.paste(self.render(self.disp_v))
 
 
 class SidePanels:
-    def __init__(self, root, scale=1.0):
+    def __init__(self, root, scale=1.0, theme='Auto'):
         self.scale = scale
+        self.pal = themes.palette(theme)
+        self.font = load_font(TEXT_SIZE * SS)
+        self.brightness = brightness_base(self.pal)
+        self.volume = volume_base(self.pal)
 
         def px(n):
             return int(round(n * scale))
@@ -463,16 +502,22 @@ class SidePanels:
             out = image.resize((px(image.width), px(image.height)), Image.NEAREST)
             return out
 
-        brightness = brightness_base()
-        volume = volume_base()
-        font = load_font(TEXT_SIZE * SS)
         self.items = {
             'audio': Panel(root, px(VOL_W), px(VOL_H), px(VOL_MARGIN), 0, 0,
-                           lambda v: sized(volume_frame(volume, v, font))),
+                           lambda v: sized(volume_frame(self.volume, v, self.font, self.pal,
+                                                        self.items['audio'].frame_tick if 'audio' in getattr(self, 'items', {}) else 0))),
             'screen': Panel(root, px(BR_W), px(BR_H), 0, 0, 0,
-                            lambda v: sized(brightness_frame(brightness, v)))
+                            lambda v: sized(brightness_frame(self.brightness, v, self.pal,
+                                                             self.items['screen'].frame_tick if 'screen' in getattr(self, 'items', {}) else 0)))
         }
         self.focus = None
+
+    def set_theme(self, theme):
+        self.pal = themes.palette(theme)
+        self.brightness = brightness_base(self.pal)
+        self.volume = volume_base(self.pal)
+        for panel in self.items.values():
+            panel._apply()
 
     def layout(self, width, height):
         right = self.items['screen']

@@ -45,6 +45,18 @@ def init(root):
                     bordercolor=BG, lightcolor=ACCENT, darkcolor=ACCENT, thickness=px(6))
 
 
+def set_theme_colors(accent, accent_hover, sun, root=None):
+    global ACCENT, ACCENT_HOVER, SUN
+    ACCENT, ACCENT_HOVER, SUN = accent, accent_hover, sun
+    if root is not None:
+        style = ttk.Style(root)
+        style.map('TNotebook.Tab', background=[('selected', CARD), ('active', CONTROL)],
+                  foreground=[('selected', TEXT)], padding=[('selected', (px(18), px(8)))],
+                  lightcolor=[('selected', ACCENT)], expand=[('selected', (0, 0, 0, 0))])
+        style.configure('Horizontal.TProgressbar', background=ACCENT, troughcolor=CONTROL,
+                        bordercolor=BG, lightcolor=ACCENT, darkcolor=ACCENT, thickness=px(6))
+
+
 def px(n):
     return int(round(n * scale))
 
@@ -147,6 +159,10 @@ class Slider(tk.Canvas):
             self.bind(f'<KeyPress-{key}>', lambda e, d=delta: self._user(self.value + d))
         self.bind('<KeyPress-Home>', lambda e: self._user(self.minimum))
         self.bind('<KeyPress-End>', lambda e: self._user(100))
+
+    def set_color(self, color):
+        self.color = color
+        self.draw()
 
     def set(self, value, enabled=True):
         """Show a value from the device. Ignored while the user is dragging."""
